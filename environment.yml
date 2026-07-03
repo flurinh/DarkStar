@@ -1,0 +1,15 @@
+name: darkstar
+channels:
+  - conda-forge
+dependencies:
+  - python=3.11
+  - numpy
+  - scipy
+  - plotly
+  - pandas
+  - scikit-learn
+  - matplotlib
+  # -- for the graph autoencoder phase (install when needed; pip keeps the
+  #    conda solve fast and torch wheels are current there):
+  #   pip install torch --index-url https://download.pytorch.org/whl/cpu
+  #   pip install torch_geometric

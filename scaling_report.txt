@@ -1,0 +1,84 @@
+
+============================================================================
+[A] PHYSICS VALIDATION — the invariants 'find missing objects' rests on
+============================================================================
+planetary   |sum m v| / sum m|v|            = 8.6e-17  (exact CoM rest frame)
+            vis-viva a-recovery, median err = 1.4%  (jitter-limited; masked companion => host reflex)
+cluster     virial 2T/|W|                   = 0.992 +- 0.009  (exact per-catalog; sigma(r) is Plummer + equipartition tilt)
+galaxy      median |v_phi - v_c(R)| / v_c   = 0.112  (= imposed dispersion; v_c from ENCLOSED stellar+dark mass)
+            v_c(8 kpc) across catalog       = 83 .. 306 km/s
+            SMBH M-sigma-like scatter       = 0.21 dex around 2e-3 * M_bulge
+web         v = f*H*psi (linear growth): velocities parallel to Zel'dovich displacement by construction
+=> hidden mass (dark companion, dark halo fraction f_dm, SMBH) is
+   INFERABLE from visible kinematics — the recovery task is physics,
+   not hallucination.
+
+============================================================================
+[B] SLOT-BUDGET LAW  S(N) — measured (Gaussian-parent surprise octree)
+============================================================================
+controls at N=100k (what the estimator charges for SMOOTH profiles):
+  true Gaussian blob :   42 slots  (estimator floor: truncated-fit bias)
+  Plummer sphere     :  125 slots  (floor + power-law-vs-Gaussian profile tax)
+  -> a slot family with the right radial PRIMITIVE (physics prior)
+     collapses these to O(1); the floor is the price of genericity.
+
+galaxy entity #1 (spiral), one entity, growing point budget:
+       N   field  object   total   total/N  naive N/12
+     250       1       1       2    0.0080          20
+    1000       1       1       2    0.0020          83
+    4000      10       1      11    0.0027         333
+   16000      71       1      72    0.0045        1333
+   64000     215       1     216    0.0034        5333
+  100000     299       1     300    0.0030        8333
+global fit S ~ N^0.93; TOP-END marginal slope (64k->100k) = N^0.74
+at N=100k: naive needs 8333, measured 300 (28x fewer); levels >=6 (cells < 1 kpc) hold only 42 slots -> fine scales go silent once arm width and
+knots are resolved (structure-limited regime).
+
+web entity #0, growing point budget:
+     500       3       0       3    0.0060
+    4000       5       0       5    0.0013
+   32000      31       0      31    0.0010
+  100000      35       0      35    0.0003
+fitted exponent:  S ~ N^0.52   (walls are captured by planar
+Gaussians; only the filament/node skeleton and crossings pay)
+
+THE PRIOR LADDER at N=100k (galaxy) — 'memory under assumed physics':
+  no prior (slots ~ N/12, global slot attention)     : 8333 latents
+  generic tree, isotropic smooth parent (trilinear)  : 3494 latents  [pays a 2D 'sheet tax' re-coding the disk plane every level]
+  generic tree, ANISOTROPIC-GAUSSIAN parent           :  300 latents  [sheets/gradients free; ridges, knots, edges pay]
+  true physics primitives (the generator itself)     :   32 numbers
+Each rung of physics assumed divides the memory. The encoder's slot
+families should therefore carry (occupancy, mean, covariance) at
+minimum, and learned profile primitives where physics supplies them.
+
+============================================================================
+[C] COMPUTE — naive global slot attention vs scale-registered tree
+============================================================================
+(d=64, T=3 iterations, k=16 local slots/point; decoder queries = N)
+       N  S_meas |  naive enc  naive dec |   hier enc   hier dec |  speedup
+     500       2 |   3.94e+06   1.31e+06 |   1.54e+06   5.12e+05 |       3x
+   20000      85 |   6.40e+09   2.13e+09 |   6.17e+07   2.82e+07 |      95x
+  100000     300 |   1.60e+11   5.33e+10 |   3.08e+08   1.54e+08 |     462x
+naive: every slot attends every point (S grows ~N/12 to keep capacity).
+hier : points <-> k local leaf slots; slots talk along tree + same-level
+       kNN; decoder queries attend only their tree path + neighbors.
+Sinkhorn/balanced assignment runs only WITHIN leaf cells (n<=few hundred).
+
+============================================================================
+[D] IDENTIFIABILITY — retrieval@1 across draws (memorization well-posed)
+============================================================================
+query = fresh draw of 4 spirals, library = draw-0 of 6 spirals, N=8000 each
+retrieval@1 = 4/4   nearest-impostor margin = 1.14x, 1.09x, 1.27x, 1.11x   [48s]
+entity ground truth = 32 numbers -> generates ANY-N draws;
+the generator is the existence proof that ~10^2 latents + physics
+decode 10^4-10^5 points to within draw noise. The encoder's job is the
+inverse map; identity retrieval across draws is the memorization probe.
+
+============================================================================
+[E] RECONSTRUCTION METRIC — rotation-invariant, mirror-SENSITIVE
+============================================================================
+N=  500: rotated copy ->  0.01 x spacing   mirrored copy ->  1.92 x spacing   (separation 999x)
+N= 4000: rotated copy ->  0.11 x spacing   mirrored copy ->  2.15 x spacing   (separation 19x)
+Proper-rotation ICP + chamfer: aligning away a rotation succeeds,
+aligning away a mirror CANNOT (helical arms are true enantiomers).
+Use this as the eval for 'reconstruct up to rotation, not mirror'.
