@@ -215,15 +215,51 @@ through a hidden variable, and observable CLASSIFICATIONS are the handle.
   bridge median 5.1 Mpc.  Intra-component edges and anchor bridges are
   the two edge types for the GNN.
 
-**Next step — the GNN / graph autoencoder**
-- Nodes: galaxies (pos, vel, properties; hidden H never included).
-- Edges: FoF (r_link) + anchor bridges as a second edge type.
-- Targets: reconstruct masked galaxies (latent stabilization), regress
-  the coupling table G from edge messages, identify the class partition;
-  beat the fit_pair_law observer baseline (R²≈0.33) and the 2-point
-  kernel-recovery ceiling.
-- Env: `conda activate darkstar`; install torch + torch_geometric (CPU
-  wheels via pip, see environment.yml notes).
+**The model** is the anchored slot autoencoder of the separate
+`fractal_autoencoder` repo (`e7/` — equivariant encoder, canonical frame,
+Sinkhorn spatial slots, additive density decoder; E7.md there is the
+mechanism reference).  Its loader consumes a positions-only bank
+`{N: [views, N, 3]}`; `export_e7_bank.py` emits that from the laminate
+bank, with vel / props / classes / G tables / law ids shipped alongside
+in keys the loader ignores (ready for later phases, no regeneration).
+
+**TRAINING PLAN (hypothetical, geometry-first — 2026-07-03)**
+
+- *Phase 1 — one law, many universes.*  ~1k laminates, ALL under the
+  same law (`law_mode="fixed"`), sampled differently (graph-traversal
+  views at many N).  Objective: reproduce whatever was sampled,
+  accurately, in geometry.  Positions only (3D vectors); no velocities,
+  no properties.  Success = reconstruction + same-laminate retrieval.
+- *Phase 2 — multiple laws.*  Switch to the seeds×laws grid
+  (`law_mode="grid"`): same law across many web seeds (separates law from
+  cosmic variance), same seed under many laws (matched ICs).  Question:
+  do the latents organize by law at all?  Measured caveat: with global
+  geometry statistics the positional law signal is only marginally above
+  cosmic variance (matched-IC law distance 9.1 vs 8.7) — the encoder
+  must find sharper statistics; `kick_frac` is the loudness dial if a
+  louder curriculum is needed.
+  *Phase-2 fallback — add PROPERTIES (before any 6D step): the
+  classifications are proxies for the dark-energy coupling by
+  construction, so feeding per-galaxy properties (mass, spin, ...) makes
+  the law readable through class-conditional geometry (which classes sit
+  unusually close/far) instead of raw texture — a large tractability gain
+  that still needs no velocities.  The bank already ships `props` per
+  view; this is a model-input switch, not a data change.
+- *Phase 3 — predict the law from latents.*  Freeze the encoder; train a
+  probe from a LARGE COLLECTION of latents (many views per laminate) to
+  the law (classify law_id / regress the K×K table G).  This is the
+  dark-energy inference step; baselines to beat are in fit_pair_law.
+- *Fallback — 6D.*  If geometry-only latents cannot separate laws, add
+  velocities to the encoder (the law's primary carrier lives in the
+  kinematics by construction).  Expected to be substantially harder to
+  train — hence last, not first.  Adding per-galaxy properties (3b) is
+  the intermediate unlock before full 6D.
+
+Open integration flags for the E7 model on this bank: (i) it currently
+consumes positions only — matches Phase 1/2 exactly; (ii) it normalizes
+each sample by its own anchor.scale, which erases absolute extent —
+DarkStar treats extent as a feature, so either freeze the scale to a
+global constant or feed log(scale) back as an invariant feature.
 
 Figures: figs_de/pf_web.html (discrete class recoloring),
 pf_kernels.html (table injection/recovery), pf_fit.html (inverse fit),

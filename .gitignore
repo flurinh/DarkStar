@@ -3,3 +3,7 @@ __pycache__/
 *.pyc
 data/
 *.npz
+data_laminates/
+data_e7/
+*.pt
+e7/runs/

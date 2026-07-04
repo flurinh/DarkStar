@@ -155,8 +155,20 @@ fit the classes; designer mode R²=1, observer mode saturates — the
 measured gap the GNN must close).  `knn_analysis.py` builds the galaxy
 graph: FoF linking at r_link = 1.5× mean NN distance, outlier pruning,
 and anchor bridges between components (relative-neighborhood +
-no-third-component rules) → one connected web.
-**Next step: the graph neural network / graph autoencoder on this graph.**
+no-third-component rules) → one connected web.  `laminates.py` builds a
+BANK of such universes (disk-cached; `law_mode` fixed / random /
+seeds×laws grid) with graph-traversal extraction of connected subgraphs
+at any N; `export_e7_bank.py` exports it in the format consumed by the
+E7 anchored-slot autoencoder (separate `fractal_autoencoder` repo).
+
+**Training plan (geometry-first):** Phase 1 — one law, ~1k laminates,
+reproduce sampled geometry accurately (positions only). Phase 2 —
+multiple laws on the seeds×laws grid: do latents organize by law?
+(fallback within phase 2: add per-galaxy properties — the classification
+is a proxy for the coupling, making the law readable class-conditionally
+with still no velocities). Phase 3 — predict the law from a large
+collection of latents. Last resort — velocities (6D). Details in
+ARCHETYPES.md "ACTIVE PROGRAM".
 
 ## v2 — scaling to 100k+ points (see SCALING.md)
 
