@@ -176,20 +176,26 @@ class LaminateBank:
         N = len(lam["pos"])
         n = int(min(n, N))
 
-        start = int(rng.integers(N))
-        visited = np.zeros(N, dtype=bool)
-        visited[start] = True
-        order = [start]
-        frontier = list(lam["adj"][start])
-        while len(order) < n and frontier:
-            k = int(rng.integers(len(frontier)))            # randomized BFS
-            frontier[k], frontier[-1] = frontier[-1], frontier[k]
-            v = frontier.pop()
-            if visited[v]:
-                continue
-            visited[v] = True
-            order.append(v)
-            frontier.extend(u for u in lam["adj"][v] if not visited[u])
+        # retry fresh starts: a random seed node can land in a tiny orphan component
+        # (bridging misses exist — e.g. laminate 847: sizes [2488, 3]) and stall the BFS
+        order = []
+        for _attempt in range(32):
+            start = int(rng.integers(N))
+            visited = np.zeros(N, dtype=bool)
+            visited[start] = True
+            order = [start]
+            frontier = list(lam["adj"][start])
+            while len(order) < n and frontier:
+                k = int(rng.integers(len(frontier)))        # randomized BFS
+                frontier[k], frontier[-1] = frontier[-1], frontier[k]
+                v = frontier.pop()
+                if visited[v]:
+                    continue
+                visited[v] = True
+                order.append(v)
+                frontier.extend(u for u in lam["adj"][v] if not visited[u])
+            if len(order) >= n:
+                break
         sel = np.array(order[:n])
 
         local = np.full(N, -1, np.int64)
