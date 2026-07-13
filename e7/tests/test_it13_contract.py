@@ -169,6 +169,14 @@ def test_TM5_config_guards():
         _cfg(struct_bound="pred", global_head=0.0)
 
 
+def test_TM8_probe_module_importable_and_versioned():
+    """Nothing else in the suite imports e7.probe (train_e7 pulls it lazily), so a
+    syntax/import break there is invisible to CI — this pins importability and the
+    semantics-version constant (coordinator blocker, 2026-07-13)."""
+    from .. import probe
+    assert probe.PROBE_SEMANTICS_VERSION == 2
+
+
 def test_TM7_probe_trainer_scoring_parity():
     """The fixed probe's render must BE the trainer's scored quantity: on one batch,
     eval_density_smoothed(out.dec.mixtures[l], query, σ_l) from the dense forward

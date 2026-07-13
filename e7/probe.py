@@ -32,9 +32,11 @@ r2n series can never be silently plotted as one curve:
       exactly what train_e7 prong 1 scores (locked by tests TM7).
 Any r2n plot/join must filter on this key; rows without it are version-1 legacy.
 """
-
-PROBE_SEMANTICS_VERSION = 2
 from __future__ import annotations
+
+# probe/semantics_version emitted by every probe_eval — see the docstring section
+# above for the version ledger (1 = raw-render artifact era, never emitted).
+PROBE_SEMANTICS_VERSION = 2
 
 import os
 from dataclasses import replace as _replace
