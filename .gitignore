@@ -7,3 +7,4 @@ data_laminates/
 data_e7/
 *.pt
 e7/runs/
+.local/

@@ -56,9 +56,9 @@ def export_bank(n_laminates: int = 6, views_per: int = 8,
     bank = LaminateBank(n_laminates=n_laminates, law_mode=law_mode,
                         n_laws=n_laws)
     rng = np.random.default_rng(seed)
-    d = {"bank": {}, "vel": {}, "cls": {}, "props": {}, "laminate": {}}
+    d = {"bank": {}, "vel": {}, "cls": {}, "props": {}, "laminate": {}, "edges": {}}
     for n in ns:
-        P, V, C, PR, L = [], [], [], [], []
+        P, V, C, PR, L, E = [], [], [], [], [], []
         for li in range(n_laminates):
             for _ in range(views_per):
                 s = bank.extract(n, laminate=li, rng=rng)
@@ -68,11 +68,14 @@ def export_bank(n_laminates: int = 6, views_per: int = 8,
                 C.append(s["cls"].astype(np.int64))
                 PR.append(s["props"].astype(np.float32))
                 L.append(li)
+                E.append(torch.from_numpy(s["edges"].astype(np.int64)))
         d["bank"][n] = torch.from_numpy(np.stack(P))
         d["vel"][n] = torch.from_numpy(np.stack(V))
         d["cls"][n] = torch.from_numpy(np.stack(C))
         d["props"][n] = torch.from_numpy(np.stack(PR))
         d["laminate"][n] = torch.from_numpy(np.array(L, dtype=np.int64))
+        d["edges"][n] = E                 # induced GT edges per view (variable length; the
+                                          # view graph is CONNECTED by construction — BFS tree)
         print(f"  N = {n:>4}: {len(P)} views "
               f"({n_laminates} laminates x {views_per})")
     d["G"] = torch.from_numpy(np.stack(

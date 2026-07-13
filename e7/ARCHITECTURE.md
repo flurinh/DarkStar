@@ -1,5 +1,14 @@
 # ARCHITECTURE.md — E7 review: details, the good, the bad, the ugly
 
+> **STATUS UPDATE (2026-07-06, DarkStar training program):** this review predates the
+> training iterations. Since then: **T3 resolved** operationally (`--cutoff` flag +
+> `preflight_degree.py` calibration → 6.5 Mpc on the DarkStar bank); **T2 mitigated**
+> (`--cross-weight` leaks the finest target into band 0 — it2); the so3 gate now uses
+> **p99.9** (the max statistic is a cutoff-boundary edge-flip artifact — measured, see
+> ITERATIONS.md it1); **T6 floors** run gently-ramped without observed collapse.
+> T1 (parity decode path) and T4 (scale normalization) remain open by design.
+> Current mechanics/logic: **MODEL.md**. Run history & plans: **ITERATIONS.md**.
+
 Static review (no code executed by the reviewers, except one finding
 verified by running `sinkhorn_plan` in isolation). Two independent passes:
 a close line-by-line read and a fresh-context adversarial agent;
