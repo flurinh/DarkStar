@@ -170,6 +170,14 @@ with still no velocities). Phase 3 — predict the law from a large
 collection of latents. Last resort — velocities (6D). Details in
 ARCHETYPES.md "ACTIVE PROGRAM".
 
+**E7 program status (2026-07):** Phase 1 is RUNNING against this bank —
+the e7/ package trains locally (RTX 5090, conda env `darkstar`).
+Iteration log incl. the verified-functional it2 checkpoint, the it3 100k
+run and the planned it4 discrete-galaxy decoder: **e7/ITERATIONS.md**.
+Architecture & logic explainer (encoder→slots→decoder, no-leakage
+contract, objective, density→graph readout, verification stack):
+**e7/MODEL.md**. Verification ladder: `bash e7/run_verification.sh <ckpt>`.
+
 ## v2 — scaling to 100k+ points (see SCALING.md)
 
 Physics upgrades (BREAKING: velocities changed — regenerate NPZ): barycentric
