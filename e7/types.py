@@ -47,6 +47,9 @@ class EncoderOut:
     # which columns of node_inv are ROUTING (VICReg-eligible) vs PHYSICAL (exempt) — frozen partition
     routing_slice: Tuple[int, int]
     physical_slice: Tuple[int, int]
+    # it12 band reads: depth taps {tap_index: [B,N,routing_dim]} collected per
+    # cfg.band_tap (−1 = pre-MP routing slice); None when taps are off (legacy)
+    taps: Optional[dict] = None
 
 
 # ─────────────────────────── B/C. pyramid + slots ───────────────────────────
@@ -123,3 +126,5 @@ class E7Output:
     slots: SlotPyramidOut
     dec: Optional[DecoderOut]     # None in decoder-free eval
     aux: dict = field(default_factory=dict)   # monitors (rankme, entropy, E[K], χ-rms, grad-ratios)
+    pred_centers: Optional[Tuple[torch.Tensor, ...]] = None  # contract v2: geometry-head anchors per band
+                                                             # (None when decode=False or head disabled)
