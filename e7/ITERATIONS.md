@@ -1216,3 +1216,52 @@ escape ≤2%; rankme ≥25@4k/≥20 after; T-E11 @4k/10k/20k; far-mass ≤1%; so
 Stale killed attempt preserved at e7/runs/it13_full20k_killed0712. T-E11 on A/B/D
 + center-null control still owed (codex Q2 — in-run 4k T-E11 covers D; A/B frozen
 ckpts remain available). Round-4 concurrence package sent to codex in parallel.
+
+### it13 FULL 20k VERDICT (2026-07-13, run e7/runs/it13_full20k, codex rounds 4/5/6)
+RUN-HEALTH PASS (rc=0, strict reload, so3_p999=3e-05, fixed-panel battery on idle
+GPU). SCIENCE = QUALIFIED PASS, progression to it14 endorsed; FORMAL ALL-GATES
+FAIL on one row: deployment mass ≤3%@20k missed at N=64 (4.3%±0.6, 12×16-chunk
+sd 0.022) and N=128 (3.5%±0.3) — N=8/512 pass at 1.9%/1.6%. The miss STANDS (no
+retroactive relabeling; the falling slope 8.3→4.3 from 10k is a safety pass, not
+convergence proof — the N=64 trajectory is non-monotone). Residual localized:
+N=64/first_active=0 mass 1.158 on 11 samples (needs an expanded panel before any
+cell-specific fix); N=64/b0 base-KL 0.397 raw / 0.450 massnorm is a SEPARATE
+problem (massnorm makes it worse ⇒ not mass-caused). Headlines: fixed-probe r2n
+(semantics v2) 0.84–0.99 on every eligible cell (N8/b0 0.256 = N/A low-support);
+geo ridge r2_b0 0.998 @256 views — it12's robust −2.2 coarse-anchor failure
+ELIMINATED (gauge-caused: supported, not causally proven without a matched
+gauge-only ablation); rankme 43.4; mass_far 0.0021; cons_1 pass; NLL
+−8.57/−7.70/−7.98/−4.93 @8/64/128/512, kl endpoint 2–5× better than it12.
+STRUCT: trained trunk now BEATS init-only on match_frac (0.361 vs 0.304 @512,
+chamfer tied ~0.20 — the it12 finding reversed, match_frac-only claim); pred
+bound = drop-in (escape 0.9%, max_r 1.10 @512); code shuffle still ≈ intact ⇒
+placement is anchor/init-conditioned, NOT code-content-conditioned (structural
+code-use remains an it14 target). T-E11: band2 strong at both N (0.81/0.82/0.91
+@512 real vs ≈0 shuffled) and ≥ it12; band0 third target negative, band1
+unstable @255 rows — a band2 pass, not an all-band pass. TAILS (now productized
+in e7/eval_tail_alloc.py — σ_j-relative T_t {2,3,5}, GT-KDE baseline+excess,
+near-TV|T3=0, mean-only companion, per-N/band/fa strata, CRN per-view seeds,
+galaxy-bootstrap CIs; TA1–TA9 + TM7 CPU tests): N64/b2 T3 0.246 [0.10,0.40]
+(it12 0.29, improving), N512 base-carried@σ2 0.595 [0.56,0.63] (0.76→);
+excess-over-GT ≈ raw (GT floor ≈0.03 @3σ single-star, measured 0.005–0.013);
+non-gating, motivates it14. RETRIEVAL REGRESSION (real, cause undetermined):
+same-galaxy top-1 @512 = 6.6–6.8% (34–35× chance) vs it12's 11.5% (59×) while
+decoder code-USE rose — read-side redistribution vs identity-loss NOT
+distinguishable from this evidence; codex Q2 probe spec'd (slot-matched aligned
+codes → rank-64 learned metric, identity-disjoint CV, 20% non-inferiority margin
+vs it12, shallow-nonlinear fallback) = it14 GUARDRAIL, not a factor. CODEX:
+round-4 CONCUR (B1–B4 resolved, source fingerprint in run dir); round-5
+adjudications — mass-pressure ramp RETIRED (no positive cell, N8/b2 counter),
+tail-evaluator spec adopted (⇒ eval_tail_alloc), TV finite-sample null floor
+≈0.090 @N512 (the D2/A N512 comparison was null-scale, withdrawn), resample
+GALAXIES not rows for every CI; round-6 verdict as above, zero ARTIFACT
+relabels. NEXT — it13.1 (endorsed w/ modification): frozen-ckpt cross-fitted
+count-head calibrator (per-N intercept/temp or smooth log-N), validated on an
+independent panel — NOT retraining; expand the N64/fa=0 panel first; N64/b0 KL
+handled separately. it14 = pre-registered 2×2×2 factorial soft cap-gate × K>1 ×
+S2 growth, all 8 arms, frozen calibrator applied identically, blocked seeds
+(3/arm or screening+confirm), co-primary P1 = N512 base-carried@σ2 (≥−0.06),
+P2 = N64/b2 T3 (≥−0.025), paired galaxy-level bootstrap, guardrails + decision
+table FROZEN in e7/specs/it14_preregistration.md. Wrap-up landed this branch:
+eval_tail_alloc.py + tests, TM7 parity test, probe/semantics_version=2 tag,
+commit aggregation of the full it13 state. Suite 153 passed / 2 skipped.
