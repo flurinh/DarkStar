@@ -23,7 +23,17 @@ every eval step, the SAME quantity on the SAME data:
 
 Probe RNG is independent of the training loader's RNG stream: enabling/disabling the
 probe must not change the training draw sequence.
+
+probe/semantics_version — every probe_eval emits this key so pre-fix and post-fix
+r2n series can never be silently plotted as one curve:
+  1 (implicit; never emitted) = raw-mixture render scored against the σ_j-smoothed
+      KDE target (it12..it13-pre-D2) — r2n values under it are ARTIFACTS.
+  2 = loss-parity transport scoring: smooth_mixture(C_l, σ_l) rendered at the query,
+      exactly what train_e7 prong 1 scores (locked by tests TM7).
+Any r2n plot/join must filter on this key; rows without it are version-1 legacy.
 """
+
+PROBE_SEMANTICS_VERSION = 2
 from __future__ import annotations
 
 import os
@@ -104,7 +114,7 @@ def probe_eval(model, probe: ProbeSet, cfg) -> dict:
     from .viz_alignment import usage_probe
     was_training = model.training
     model.eval()
-    out_metrics = {}
+    out_metrics = {"probe/semantics_version": PROBE_SEMANTICS_VERSION}
     geo_x, geo_y, geo_err = {}, {}, {}                      # per band, pooled over train probes
     for e in probe.entries:
         out = model(e["pos"], e["nm"], anchor=e["anchor"], frame=e["frame"], query=e["query"])

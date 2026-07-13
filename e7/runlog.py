@@ -7,6 +7,9 @@ HTML/PNG figures. Wandb is best-effort (falls back to offline, then to disabled)
     ├── log.txt              everything printed
     ├── checkpoints/         step_*.pt (model+opt+cfg), phase boundaries + end
     └── figures/             slot-partition + assoc HTML/PNG snapshots
+
+Note: probe r2n rows in metrics.jsonl are only comparable within one
+probe/semantics_version (see e7/probe.py — pre-fix version-1 r2n is an artifact).
 """
 from __future__ import annotations
 
