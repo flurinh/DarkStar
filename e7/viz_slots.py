@@ -26,13 +26,14 @@ def main(argv=None):
     ap.add_argument("--sizes", default="24,48,64")
     ap.add_argument("--batch", type=int, default=48)
     ap.add_argument("--backend", default="cuet")
+    ap.add_argument("--cutoff", type=float, default=1.0)   # bank units; Mpc banks need ~2x NN (~4.3)
     ap.add_argument("--out", default="e7/slot_viz.png")
     a = ap.parse_args(argv)
     dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     sizes = [int(s) for s in a.sizes.split(",")]
 
     torch.manual_seed(0)
-    cfg = E7Config(backend=a.backend, bank_path=a.bank, steps=a.steps)
+    cfg = E7Config(backend=a.backend, bank_path=a.bank, steps=a.steps, cutoff=a.cutoff)
     m = E7Model(cfg).to(dev)
     loader = build_loader(cfg, dev, a.batch)
     opt = torch.optim.Adam(m.parameters(), lr=cfg.lr)
