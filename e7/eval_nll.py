@@ -23,7 +23,12 @@ from .train_e7 import _bank_tensors
 
 
 @torch.no_grad()
-def nll_of_views(model, cfg, P: torch.Tensor, eps: float | None = None):
+def nll_of_views(model, cfg, P: torch.Tensor, eps: float | None = None,
+                 calibrator: dict | None = None, detail: bool = False):
+    """calibrator: optional it13.1 count-calibrator sidecar dict
+    (e7/calibrate_count.py) — scales the deployed cumulative's weights by the
+    per-view factor f (N̂' = f·N̂) before scoring. None = exact legacy behavior.
+    detail: additionally return per-view arrays (mass_v, nll_v, first_active_v)."""
     if eps is None:
         eps = getattr(cfg, "nll_eps", 1e-4)      # ckpt-trained background, not a CLI constant
     rb = RaggedBatch.from_list([P[v] for v in range(P.shape[0])])
@@ -65,9 +70,18 @@ def nll_of_views(model, cfg, P: torch.Tensor, eps: float | None = None):
         first_active = act_any.to(torch.uint8).argmax(dim=1)
         cums = compose_cumulative(model.decoder, ss, mixes, model.band_specs,
                                   first_active)
-        rho = eval_density_ragged(cums[-1], pc, rb.batch) + eps
-        mass = mixture_mass(cums[-1])
+        C = cums[-1]
+        if calibrator is not None:
+            from .calibrate_count import calibration_factor
+            f = calibration_factor(calibrator, mixture_mass(C),
+                                   rb.counts.to(pc.dtype))
+            C = replace(C, weights=C.weights * f.reshape(-1, 1, 1))
+        rho = eval_density_ragged(C, pc, rb.batch) + eps
+        mass = mixture_mass(C)
     elif getattr(cfg, "objective", "multi_sigma") == "pyramid":
+        if calibrator is not None:
+            raise ValueError("count calibration is defined only for "
+                             "transport/fraction checkpoints")
         # views semantics: mean over per-sample LIVE views (each carries mass N)
         live = torch.stack([s.keep_mask.any(dim=1) for s in ss], dim=1) \
             .sum(dim=1).to(pc.dtype).clamp_min(1.0)
@@ -76,16 +90,25 @@ def nll_of_views(model, cfg, P: torch.Tensor, eps: float | None = None):
     else:
         # multi_sigma-era checkpoints were trained under sum-of-bands semantics —
         # scoring them as a mean would bias cross-iteration selection by ~log(nb)
+        if calibrator is not None:
+            raise ValueError("count calibration is defined only for "
+                             "transport/fraction checkpoints")
         rho = sum(eval_density_ragged(m, pc, rb.batch) for m in mixes) + eps
         mass = sum(mixture_mass(m) for m in mixes)
     logp = rho.log()
     lp_g = pc.new_zeros(B).index_add_(0, rb.batch, logp)
     n = rb.counts.to(pc.dtype)
     nll = (mass - lp_g) / n
-    return dict(nll=float(nll.mean()),
-                mass_ratio=float((mass / n).mean()),
-                rho_p5=float(rho.quantile(0.05)),
-                rho_p50=float(rho.quantile(0.50)))
+    out = dict(nll=float(nll.mean()),
+               mass_ratio=float((mass / n).mean()),
+               rho_p5=float(rho.quantile(0.05)),
+               rho_p50=float(rho.quantile(0.50)))
+    if detail:
+        fa = (first_active if getattr(cfg, "compose", "views") == "transport"
+              else torch.full_like(rb.counts, -1))
+        out.update(mass_v=mass.cpu().numpy(), nll_v=nll.cpu().numpy(),
+                   first_active_v=fa.cpu().numpy())
+    return out
 
 
 def main(argv=None):
@@ -95,14 +118,22 @@ def main(argv=None):
     ap.add_argument("--n", type=int, nargs="+", default=[8, 64, 512])
     ap.add_argument("--views", type=int, default=64)
     ap.add_argument("--eps", type=float, default=None)   # default: the ckpt's cfg.nll_eps
+    ap.add_argument("--calibrator", default=None,
+                    help="it13.1 count-calibrator sidecar json (default: off — "
+                         "identical to pre-calibrator behavior)")
     ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     a = ap.parse_args(argv)
     dev = torch.device(a.device)
     model, cfg, _ = load_model(a.ckpt, dev)
+    cal = None
+    if a.calibrator:
+        from .calibrate_count import load_calibrator
+        cal = load_calibrator(a.calibrator)
+        print(f"# calibrator: {a.calibrator} kind={cal['kind']}")
     bank = _bank_tensors(a.bank)                # laminate OR galaxy volume-view format
     for n in a.n:
         P = bank[n][: a.views].to(dev)
-        r = nll_of_views(model, cfg, P, a.eps)
+        r = nll_of_views(model, cfg, P, a.eps, calibrator=cal)
         print(json.dumps({"n": n, **{k: round(v, 4) for k, v in r.items()}}))
 
 

@@ -41,8 +41,53 @@ Freeze the levels before launch:
 | Factor | Level 0 | Level 1 |
 |---|---|---|
 | A: soft cap-gate | Off | On |
-| B: K | K=1 | Previously specified K>1 value |
-| C: S2 growth | Off/fixed | Round-5 growth schedule |
+| B: K | K=1 | K=2 |
+| C: S2 growth | S2 max=96 | S2 max=192 |
+
+### Pre-launch level freeze (2026-07-23; zero arms had started)
+
+The review prose above left the level-1 numerics and soft-gate equation
+underspecified. Before any arm or outcome existed, freeze them as follows:
+
+- **A1 soft cap-gate:** for content-live band `j`, use scoring weight
+  `w_cap = min(1, (S_j*K)/(eta*min(N,(2R/sigma_j)^1.5)))`. The coarsest
+  content-live band (`j == first_active`) is rescued to weight 1 exactly as in
+  the hard control; content-dead rows remain weight 0. A0 is the byte-compatible
+  binary comparison at the same threshold.
+- **B1 K:** `kernels_per_slot=2`; B0 remains `1`. The decoder is shared across
+  bands, so this level applies identically at every band.
+- **C1 S2:** fine-band `kmax` doubles from 96 to **192** while the registered
+  `slot_adaptive_exp=(2/3, 2/3, 1)` stays fixed. Thus active fine slots are
+  `clamp(round(S2_max*(N/256)^1), 2, S2_max)` in both levels; C changes capacity,
+  not the N-scaling law or training phase schedule. C0 remains `S2_max=96`.
+- Arm bits are ordered **ABC**. `000` is the exact it13 training architecture;
+  `111` is soft gate + K=2 + S2=192.
+- Blocked inferential seeds are **0, 1, 2**. A one-seed run must be labeled
+  screening and cannot promote an arm without fresh matched confirmation.
+
+The accepted frozen count calibrator is tracked at
+`e7/specs/it14_count_calibrator.json` (SHA-256
+`4a0c6b905d0412b7e3972689f6c0bcfbfdb06c09454f1f03c53aefdc3cea54ba`;
+the source sidecar differs only by the tracked file's final newline and hashes
+to `097d4377ffdd3aeed74cce81e7ec09b57c200dff5a07bc1d98efc1241fa8a2d3`).
+It is evaluation-only and must be passed unchanged to every arm. Its source
+checkpoint SHA-256 is
+`91e35b9fe08fe7b63eb906a5b64470aabe9f442f35029f77871c6829480f74d5`;
+the galaxy-bank SHA-256 is
+`c9949fd519d7a342366582854ebc2c9f26bf0cb13502be919cece65c868eb9c3`.
+`e7/scripts/run_it14_factorial.sh` is the launch manifest (dry-run by default);
+every executed arm automatically runs `evaluate_it14_arm.sh` on 192 fixed views
+per registered N with 20,000 common-random-number samples per view and 5,000
+galaxy-clustered bootstrap replicates. `--full` on the evaluation script adds
+the probe, base-alone, structure, T-E10/T-E11, and learned retrieval guardrails.
+`e7/analyze_it14_factorial.py` refuses missing arms, non-blocked seed sets,
+evaluation-protocol mismatches, or view-panel mismatches before computing main
+effects, all two-way/three-way interactions, and arm-versus-`000` paired
+contrasts. Inferential intervals use a crossed bootstrap over training-seed
+blocks and galaxy clusters; one-seed screening reduces to galaxy clustering.
+The registered secondary near-mass and mean-only allocation TVs are reduced to
+equal-cell means and per-run worst-cell means, with the same factorial and
+arm-versus-control descriptive contrasts.
 
 Run all eight `000…111` arms with the fraction gauge, trained trunk, optimizer,
 20k schedule, panels, and initialization protocol held fixed. Any accepted it13.1
@@ -63,8 +108,10 @@ Two co-primary tail endpoints, both lower-is-better:
 - **P1:** N=512 base-carried@σ2.
 - **P2:** N=64/b2 T3.
 
-Analyze paired factorial contrasts, clustering the bootstrap at galaxy — not row
-or slot — level. Minimum practical effects, based on the it13 endpoints:
+Analyze paired factorial contrasts, clustering the measurement bootstrap at
+galaxy — not row or slot — level and resampling the blocked training seeds as
+the crossed model-level dimension. Minimum practical effects, based on the it13
+endpoints:
 
 - **P1:** at least **−0.06** absolute (10% relative improvement from 0.60).
 - **P2:** at least **−0.025** absolute (≈10% relative improvement from 0.247).

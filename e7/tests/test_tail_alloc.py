@@ -10,13 +10,17 @@ TA5  GT-KDE baseline: single isolated star at sigma -> T_t = P(chi_3 > t)
 TA6  near-mass TV conditional on T3=0: identical clouds -> 0; renormalization.
 TA7  mean-only allocation companion vs the exact uniform reference.
 TA8  galaxy-clustered bootstrap CI: degenerate and two-cluster cases.
+TA9  N=512 carried-field rows are labeled distinctly from true fine fields.
+TA10 frozen count calibration scales every cumulative level identically while
+     preserving normalized kernel allocation.
 """
 import math
 
 import numpy as np
 import torch
 
-from ..eval_tail_alloc import (bootstrap_ci, kde_sample, kernel_masses,
+from ..density_decoder import mixture_mass
+from ..eval_tail_alloc import (apply_count_calibrator, bootstrap_ci, kde_sample, kernel_masses,
                                mean_only_tv, near_share, nearest_stats,
                                sample_mixture, tail_curve, tv_distance,
                                view_seed, row_label)
@@ -144,3 +148,19 @@ def test_TA9_row_label():
     assert row_label(512, 2) == "base-carried@s2"
     assert row_label(512, 0) == "b0"
     assert row_label(64, 2) == "b2"
+
+
+def test_TA10_count_calibrator_scales_all_levels():
+    c0 = _iso_mix(means=[(0, 0, 0), (1, 0, 0)], sigmas=[0.5, 0.5],
+                  masses=[2.0, 6.0])
+    c1 = _iso_mix(means=[(0, 0, 0), (1, 0, 0)], sigmas=[0.3, 0.3],
+                  masses=[3.0, 5.0])
+    cal = {"kind": "per_n", "params": {"8": math.log(2.0)}}
+    scaled, factor = apply_count_calibrator([c0, c1], torch.tensor([8]), cal)
+    assert torch.allclose(factor, torch.tensor([2.0]))
+    assert torch.allclose(mixture_mass(scaled[0]), 2.0 * mixture_mass(c0))
+    assert torch.allclose(mixture_mass(scaled[1]), 2.0 * mixture_mass(c1))
+    # Normalized allocation is invariant to a global per-view mass correction.
+    before = kernel_masses(c1, 0) / kernel_masses(c1, 0).sum()
+    after = kernel_masses(scaled[1], 0) / kernel_masses(scaled[1], 0).sum()
+    assert torch.allclose(before, after)

@@ -1265,3 +1265,57 @@ P2 = N64/b2 T3 (≥−0.025), paired galaxy-level bootstrap, guardrails + decisi
 table FROZEN in e7/specs/it14_preregistration.md. Wrap-up landed this branch:
 eval_tail_alloc.py + tests, TM7 parity test, probe/semantics_version=2 tag,
 commit aggregation of the full it13 state. Suite 153 passed / 2 skipped.
+
+### it14 PRE-LAUNCH MECHANICS (2026-07-23; no arm launched)
+
+The frozen 2×2×2 design is now executable rather than prose-only. Before any
+outcome existed, the previously missing levels were fixed in
+`specs/it14_preregistration.md`: A = hard vs proportional soft cap supervision
+at the unchanged capacity threshold (first-active rescue remains full); B =
+K 1→2; C = fine S2 max 96→192 with the N-adaptive exponent held at 1. Arm bits
+are ABC; `000` is the it13 training architecture and blocked seeds are 0/1/2.
+
+Implementation: `capacity_gate.py` provides the pure hard/soft scoring contract;
+`train_e7.py` logs cap weight/full-coverage exposure per band; the accepted
+it13.1 calibrator is tracked and hash-pinned for identical evaluation of every
+arm; `eval_tail_alloc.py` applies it without changing normalized allocation;
+the launcher is dry-run by default, enforces `/data/fast` bulk temp, and runs
+mandatory fixed-panel tail/NLL endpoints after every completed arm. The paired
+factorial analyzer fails closed on missing arms/seeds, protocol drift, or panel
+rows; inferential CIs resample both training-seed blocks and galaxy clusters. It
+reports A/B/C main effects, all interactions, each arm against `000`, and the
+registered mean/worst-cell near-mass and mean-only allocation-TV summaries.
+Full promotion guardrails remain an explicit evaluation mode.
+
+Validation: new/affected focused tests 23 pass; complete e7 suite 185 pass /
+2 expected skips; Python compile, shell syntax, dry-run 8-arm matrix, and
+`git diff --check` pass. No GPU training result exists yet, so this is a
+mechanics/readiness milestone, not evidence for any factor or model promotion.
+Next gate: profile `000` and worst-case `111` at production shapes, then launch
+the eight-arm screening or three-seed inferential matrix without changing the
+registered levels.
+
+### it14 PRODUCTION-SHAPE GATE (2026-07-23; no science arm launched)
+
+`profile_it14.py` now runs the real phase-2 forward/backward/clip/update path at
+the registered mixed-N envelope (`per_n=48`, 192 graphs and 34,176 points per
+micro) and fails closed on OOM, non-finite loss/gradients, or failure to complete
+an N=512 structure draw. It refuses an implicit CPU fallback and loads the
+tracked it13 control input from `specs/it14_control_config.json`, protected by
+SHA-256. The first profile, while another project held 3.81 GB of the 31.32 GiB
+GPU, isolated a real interaction cliff: `000` passed eight measured steps
+including N=512 structure draws (21.07 GB peak), `001` and `010` each completed
+a matched one-step render diagnostic (22.77 / 21.53 GB), but `011`/`111` OOMed
+before the structure trunk at 25.58 GB. Thus neither K=2 nor S2=192 alone was
+the blocker; their enlarged finest cumulative render was.
+
+Resolution: `--density-checkpoint` activation-checkpoints only the deterministic
+ragged query-by-kernel renders, and the factorial launcher applies it identically
+to every arm. CPU tests establish exact output and gradient equality against the
+direct path. The repeated matched production profile then passed both arms under
+the same external GPU load: `000` median 1.093 s / 18.82 GB peak and `111`
+median 1.490 s / 22.41 GB peak across eight measured steps, with finite
+loss/gradient norms and all N regimes (including N=512) exercised across
+warmup+measurement. Timing is contention-affected; memory and correctness are
+the gate evidence. No tail endpoint or promotion claim was read. Next: launch
+the registered one-seed eight-arm screening only when the shared GPU is free.

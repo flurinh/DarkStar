@@ -23,11 +23,13 @@ from .config import E7Config
 from .model import E7Model
 from .anchor import compute_anchor
 from .canonical_frame import canonical_frame, to_canonical
+from .capacity_gate import capacity_score_weights
 from .losses import (smoothed_target_density, density_l2_loss, density_l2_rel,
                      vicreg_var, vicreg_cov, content_weights, octave_excess_ragged,
                      rankme, slot_purity, slot_overlap, active_k)
 from .density_decoder import eval_density, eval_density_ragged, smooth_mixture
 from .runlog import RunLogger
+from .types import GaussianMixture
 from .viz_html import save_figures
 
 
@@ -226,6 +228,75 @@ def _band_contents_ragged(model: E7Model, cfg: E7Config, er: dict, rb, anchor):
     scale_pn = (2.0 * anchor.scale)[rb.batch]                  # 2·R_rms, BANK units
     return compose_band_contents(cfg, er["node_inv"], er["node_pseudo"],
                                  er.get("taps"), reads, scale_pn)
+
+
+def eval_density_ragged_train(
+    mix: GaussianMixture,
+    query: torch.Tensor,
+    qbatch: torch.Tensor,
+    use_checkpoint: bool = False,
+) -> torch.Tensor:
+    """Training-time ragged render with optional exact activation recomputation.
+
+    The it14 K=2 x S2=192 arm triples the finest cumulative's kernel count.
+    Checkpointing discards the large query x kernel intermediates after each
+    render and recreates them during backward; model outputs and gradients stay
+    mathematically unchanged.
+    """
+    if not use_checkpoint or not torch.is_grad_enabled():
+        return eval_density_ragged(mix, query, qbatch)
+
+    from torch.utils.checkpoint import checkpoint
+
+    if mix.prec_chol is None:
+        def render(means, log_sigma, weights, chi_gate, keep_mask, q, qb):
+            rebuilt = GaussianMixture(
+                means=means,
+                log_sigma=log_sigma,
+                weights=weights,
+                chi_gate=chi_gate,
+                keep_mask=keep_mask,
+                prec_chol=None,
+            )
+            return eval_density_ragged(rebuilt, q, qb)
+
+        return checkpoint(
+            render,
+            mix.means,
+            mix.log_sigma,
+            mix.weights,
+            mix.chi_gate,
+            mix.keep_mask,
+            query,
+            qbatch,
+            use_reentrant=False,
+        )
+
+    def render_anisotropic(
+        means, log_sigma, weights, chi_gate, keep_mask, prec_chol, q, qb
+    ):
+        rebuilt = GaussianMixture(
+            means=means,
+            log_sigma=log_sigma,
+            weights=weights,
+            chi_gate=chi_gate,
+            keep_mask=keep_mask,
+            prec_chol=prec_chol,
+        )
+        return eval_density_ragged(rebuilt, q, qb)
+
+    return checkpoint(
+        render_anisotropic,
+        mix.means,
+        mix.log_sigma,
+        mix.weights,
+        mix.chi_gate,
+        mix.keep_mask,
+        mix.prec_chol,
+        query,
+        qbatch,
+        use_reentrant=False,
+    )
 
 
 def phase0_step_ragged(model: E7Model, rb, cfg: E7Config, phase: int = 2,
@@ -451,21 +522,36 @@ def phase0_step_pyramid(model: E7Model, rb, cfg: E7Config, phase: int = 2,
         u = float(torch.rand(()))
         sig = spec.target_sigma * kap ** (2.0 * u - 1.0)       # logU[σ_b/κ, σ_b·κ]
         keepj = slotsets[j].keep_mask
-        act = keepj.any(dim=1)
-        if cfg.cap_gate_eta > 0:                               # per-band capacity honesty
-            sig_mpc = sig * cfg.frame_scale
-            need = torch.minimum(n_live, (2.0 * anchor.scale / sig_mpc) ** 1.5)
-            cap_ok = (keepj.sum(dim=1) * cfg.kernels_per_slot
-                      >= cfg.cap_gate_eta * need)
-            act = act & (cap_ok | (first_active == j))
+        # it14 factor A: legacy hard eligibility or proportional supervision
+        # below the same capacity threshold. The first-active rescue stays at
+        # full weight so every content-live sample keeps a density gradient.
+        cap_w, cap_coverage = capacity_score_weights(
+            keepj, n_live, anchor.scale, sig * cfg.frame_scale,
+            cfg.kernels_per_slot, cfg.cap_gate_eta, first_active, j,
+            getattr(cfg, "cap_gate_mode", "hard"),
+        )
+        act = cap_w > 0
         logs[f"act_frac_{j}"] = float(act.float().mean())
+        live = keepj.any(dim=1)
+        live_f = live.to(pc.dtype)
+        logs[f"cap_weight_{j}"] = float(
+            (cap_w * live_f).sum() / live_f.sum().clamp_min(1.0)
+        )
+        logs[f"cap_full_frac_{j}"] = float(
+            (((cap_coverage >= 1.0) & live).to(pc.dtype).sum())
+            / live_f.sum().clamp_min(1.0)
+        )
         if not bool(act.any()):
             continue
         t = kde_target_ragged(pc, rb.counts, q, qc, sig)
         # transport: band j is scored on the CUMULATIVE C_j (base scored alone
         # automatically — C_{j_min} IS the base render); views: the band's own mix
-        p = eval_density_ragged(smooth_mixture(cums[j] if cums is not None else mx,
-                                               sig), q, qb)
+        p = eval_density_ragged_train(
+            smooth_mixture(cums[j] if cums is not None else mx, sig),
+            q,
+            qb,
+            getattr(cfg, "density_checkpoint", False),
+        )
         # generalized KL against the ADDITIVE-background intensity λ = p + ε
         # (audit critical: clamp_min(eps) on p blocks the log-term gradient
         # below ε, leaving the raw +p term's +1 — a wrong-SIGN push that repels
@@ -481,7 +567,7 @@ def phase0_step_pyramid(model: E7Model, rb, cfg: E7Config, phase: int = 2,
         klq = torch.xlogy(t, (t.clamp_min(1e-30) / lam).clamp_min(1e-30)) - t + lam
         kl_g = (pc.new_zeros(B).index_add_(0, qb, klq)
                 / seg_sum(t, qb, B).clamp_min(1e-8))
-        am = act.to(pc.dtype)
+        am = cap_w.to(pc.dtype)
         if gate_w is not None:
             # it12: weighted mean over act samples — w_j multiplies the
             # per-sample weight AND the normalizer (a batch of energy-dead
@@ -494,7 +580,7 @@ def phase0_step_pyramid(model: E7Model, rb, cfg: E7Config, phase: int = 2,
         logs[f"kl_{j}"] = float(klb.detach())
         logs[f"sig{j}"] = sig
         if gate_E is not None:                                 # zero-innovation floor bar
-            af = act.to(pc.dtype)
+            af = cap_w.to(pc.dtype)
             ef = float((gate_E[:, j] * af).sum() / af.sum().clamp_min(1.0))
             logs[f"kl_{j}_minus_floor"] = float(klb.detach()) - ef
     if "kl_0" in logs:                                         # 0.0 for a gated band
@@ -509,7 +595,12 @@ def phase0_step_pyramid(model: E7Model, rb, cfg: E7Config, phase: int = 2,
         # (children can't buy mass; the prefix is detached so the log term can't
         # reach base mass either). The audit-#2 sum-vs-views conflict is moot.
         if cfg.pyr_nll > 0:
-            rho = eval_density_ragged(cums[-1], pc, rb.batch) + cfg.nll_eps
+            rho = eval_density_ragged_train(
+                cums[-1],
+                pc,
+                rb.batch,
+                getattr(cfg, "density_checkpoint", False),
+            ) + cfg.nll_eps
             logp = seg_sum(torch.log(rho), rb.batch, B)
             nll = -logp / n_live.clamp_min(1.0)                # per-source placement budget
             if getattr(cfg, "mass_param", "amplitude") == "fraction":
@@ -575,7 +666,9 @@ def phase0_step_pyramid(model: E7Model, rb, cfg: E7Config, phase: int = 2,
             # analytic mass N (scale detached) removes the mass degree of freedom
             # from the NLL entirely; 2b becomes the ONLY mass force and does pin.
             scl = [(n_live / m.clamp_min(1e-6)).detach() for m in masses]
-            rho = sum(s[rb.batch] * eval_density_ragged(mx, pc, rb.batch)
+            rho = sum(s[rb.batch] * eval_density_ragged_train(
+                          mx, pc, rb.batch,
+                          getattr(cfg, "density_checkpoint", False))
                       for s, mx in zip(scl, mixes)) / live[rb.batch] + cfg.nll_eps
             logp = seg_sum(torch.log(rho), rb.batch, B)
             nll = -logp / n_live.clamp_min(1.0)                # per-source placement budget
@@ -607,8 +700,14 @@ def phase0_step_pyramid(model: E7Model, rb, cfg: E7Config, phase: int = 2,
             # cons + flat base-alone KL = innovation compensating the base)
             mj = cums[j] if cums is not None else mixes[j]
             mj1 = cums[j + 1] if cums is not None else mixes[j + 1]
-            a1 = eval_density_ragged(smooth_mixture(mj, sc), q, qb)
-            a2 = eval_density_ragged(smooth_mixture(mj1, sc), q, qb)
+            a1 = eval_density_ragged_train(
+                smooth_mixture(mj, sc), q, qb,
+                getattr(cfg, "density_checkpoint", False)
+            )
+            a2 = eval_density_ragged_train(
+                smooth_mixture(mj1, sc), q, qb,
+                getattr(cfg, "density_checkpoint", False)
+            )
             actj = (slotsets[j].keep_mask.any(1) & slotsets[j + 1].keep_mask.any(1)).to(pc.dtype)
             num = pc.new_zeros(B).index_add_(0, qb, (a1 - a2) ** 2)
             # ADDITIVE den floor at 1% of the OCCUPANCY-corrected render scale:
@@ -1143,6 +1242,7 @@ def main(argv: Optional[list] = None):
     ap.add_argument("--frame-scale", type=float, default=10.0)  # global numerics divisor (Mpc)
     ap.add_argument("--band-gate-gamma", type=float, default=3.0)
     ap.add_argument("--cap-gate-eta", type=float, default=0.5)  # fine-σ scoring gate (0 disables)
+    ap.add_argument("--cap-gate-mode", default="hard", choices=["hard", "soft"])
     ap.add_argument("--target-norm", default="mean", choices=["mean", "mass"])
     ap.add_argument("--global-head", type=float, default=0.0)  # per-band logN+extents aux weight
     ap.add_argument("--multi-sigma", type=int, default=0)      # M variational-σ draws (0 = band-tied)
@@ -1162,6 +1262,7 @@ def main(argv: Optional[list] = None):
     ap.add_argument("--pyr-mass", type=float, default=0.3)     # analytic per-band mass calibration
     ap.add_argument("--pyr-sigma-jitter", type=float, default=1.5)
     ap.add_argument("--nll-eps", type=float, default=1e-4)
+    ap.add_argument("--density-checkpoint", action="store_true")  # recompute query×kernel renders
     ap.add_argument("--width-sigmoid", action="store_true")    # audit fix: no clamp freeze (new runs)
     ap.add_argument("--mace-bounded", action="store_true")     # it9 hardening (new runs)
     ap.add_argument("--encoder-cuet-layers", type=int, default=99)  # hybrid depth: K equivariant, rest agg
@@ -1224,6 +1325,8 @@ def main(argv: Optional[list] = None):
     a = ap.parse_args(argv)
     if a.agg < 1:
         ap.error(f"--agg must be >= 1 (got {a.agg})")
+    if a.density_checkpoint and a.objective != "pyramid":
+        ap.error("--density-checkpoint requires --objective pyramid")
 
     torch.manual_seed(a.seed)
     bands = tuple(a.bands) if a.bands else (a.kc, a.kf)
@@ -1249,7 +1352,8 @@ def main(argv: Optional[list] = None):
                    center_distill=a.center_distill, center_distill_rel=a.center_distill_rel,
                    geo_dim=a.geo_dim, physical_frame=a.physical_frame,
                    frame_scale=a.frame_scale, band_gate_gamma=a.band_gate_gamma,
-                   cap_gate_eta=a.cap_gate_eta, target_norm=a.target_norm,
+                   cap_gate_eta=a.cap_gate_eta, cap_gate_mode=a.cap_gate_mode,
+                   target_norm=a.target_norm,
                    global_head=a.global_head, multi_sigma=a.multi_sigma,
                    sigma_responsibility=a.sigma_responsibility,
                    objective=a.objective, pyr_kl=a.pyr_kl, pyr_nll=a.pyr_nll,
@@ -1261,7 +1365,8 @@ def main(argv: Optional[list] = None):
                    child_width_mode=a.child_width_mode,
                    base_mass_renorm=a.base_mass_renorm,
                    pyr_sigma_jitter=a.pyr_sigma_jitter,
-                   nll_eps=a.nll_eps, width_sigmoid=a.width_sigmoid,
+                   nll_eps=a.nll_eps, density_checkpoint=a.density_checkpoint,
+                   width_sigmoid=a.width_sigmoid,
                    mace_bounded=a.mace_bounded,
                    encoder_cuet_layers=a.encoder_cuet_layers,
                    struct_weight=a.struct_weight, struct_steps=a.struct_steps,
@@ -1405,7 +1510,7 @@ def main(argv: Optional[list] = None):
                                   **{k: v for k, v in logs.items()
                                      if isinstance(v, (int, float)) and k.startswith(
                                          ("l2_", "kl_", "nll", "mass_", "cons_", "act_frac_", "center_",
-                                          "ghead_", "sig", "floor", "struct_", "gate_", "efloor_"))}})
+                                          "cap_", "ghead_", "sig", "floor", "struct_", "gate_", "efloor_"))}})
             if step > 0 and step % cfg.eval_every == 0 and not phase_boundary:
                 # dense eval path — deep encoders spike memory on N=512 gate draws
                 # (allocator livelock hung it8_mace_full50k at 9000): flush the
