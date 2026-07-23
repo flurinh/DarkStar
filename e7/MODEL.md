@@ -163,6 +163,14 @@ content-live bands receive the clipped coverage fraction as their loss weight,
 while the coarsest live band remains fully rescued. This changes scoring only;
 it never changes slot existence, cumulative composition, or deployment decode.
 
+`density_checkpoint=True` is an execution-only memory control for large
+cumulative mixtures. During training it discards the ragged
+query-by-kernel render intermediates and recomputes that exact deterministic
+operation in backward. It changes neither the mixture, objective, nor gradient;
+the it14 launcher enables it identically for every factorial arm. This is
+required at the registered mixed-N batch because the `K=2 × S2=192` interaction
+otherwise crosses the GPU memory cliff before the structure trunk.
+
 ## 6. From field to galaxies (density_to_graph.py — readout, not decoder)
 
 Deterministic, sampling-free: fixed lattice over the bbox → ρ from the analytic mixture

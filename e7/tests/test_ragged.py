@@ -169,6 +169,54 @@ def test_eval_density_ragged_parity():
     assert (s_rag - s_dense).abs().max() < 1e-5
 
 
+def test_eval_density_ragged_checkpoint_gradient_parity():
+    """it14 memory gate: checkpointed renders preserve values and gradients."""
+    from dataclasses import replace
+
+    from ..tests.test_multi_sigma import _delta_mixture
+    from ..train_e7 import eval_density_ragged_train
+
+    torch.manual_seed(12)
+    B, N, Q = 2, 5, 11
+    base = _delta_mixture(torch.rand(B, N, 3), sigma0=0.2, aniso=True)
+    query = torch.rand(B * Q, 3)
+    qbatch = torch.repeat_interleave(torch.arange(B), Q)
+
+    def differentiable_mix():
+        return replace(
+            base,
+            means=base.means.detach().clone().requires_grad_(),
+            weights=base.weights.detach().clone().requires_grad_(),
+            prec_chol=base.prec_chol.detach().clone().requires_grad_(),
+        )
+
+    direct_mix = differentiable_mix()
+    direct = eval_density_ragged_train(
+        direct_mix, query, qbatch, use_checkpoint=False
+    )
+    direct_grads = torch.autograd.grad(
+        direct.square().mean(),
+        (direct_mix.means, direct_mix.weights, direct_mix.prec_chol),
+    )
+
+    checkpoint_mix = differentiable_mix()
+    checkpointed = eval_density_ragged_train(
+        checkpoint_mix, query, qbatch, use_checkpoint=True
+    )
+    checkpoint_grads = torch.autograd.grad(
+        checkpointed.square().mean(),
+        (
+            checkpoint_mix.means,
+            checkpoint_mix.weights,
+            checkpoint_mix.prec_chol,
+        ),
+    )
+
+    assert torch.equal(checkpointed, direct)
+    for got, expected in zip(checkpoint_grads, direct_grads):
+        assert torch.equal(got, expected)
+
+
 def test_kde_target_ragged_parity():
     """Module 5 gate: per-graph-block ragged KDE == dense mass-mode target."""
     from ..losses import smoothed_target_density

@@ -29,6 +29,7 @@ from .losses import (smoothed_target_density, density_l2_loss, density_l2_rel,
                      rankme, slot_purity, slot_overlap, active_k)
 from .density_decoder import eval_density, eval_density_ragged, smooth_mixture
 from .runlog import RunLogger
+from .types import GaussianMixture
 from .viz_html import save_figures
 
 
@@ -227,6 +228,75 @@ def _band_contents_ragged(model: E7Model, cfg: E7Config, er: dict, rb, anchor):
     scale_pn = (2.0 * anchor.scale)[rb.batch]                  # 2·R_rms, BANK units
     return compose_band_contents(cfg, er["node_inv"], er["node_pseudo"],
                                  er.get("taps"), reads, scale_pn)
+
+
+def eval_density_ragged_train(
+    mix: GaussianMixture,
+    query: torch.Tensor,
+    qbatch: torch.Tensor,
+    use_checkpoint: bool = False,
+) -> torch.Tensor:
+    """Training-time ragged render with optional exact activation recomputation.
+
+    The it14 K=2 x S2=192 arm triples the finest cumulative's kernel count.
+    Checkpointing discards the large query x kernel intermediates after each
+    render and recreates them during backward; model outputs and gradients stay
+    mathematically unchanged.
+    """
+    if not use_checkpoint or not torch.is_grad_enabled():
+        return eval_density_ragged(mix, query, qbatch)
+
+    from torch.utils.checkpoint import checkpoint
+
+    if mix.prec_chol is None:
+        def render(means, log_sigma, weights, chi_gate, keep_mask, q, qb):
+            rebuilt = GaussianMixture(
+                means=means,
+                log_sigma=log_sigma,
+                weights=weights,
+                chi_gate=chi_gate,
+                keep_mask=keep_mask,
+                prec_chol=None,
+            )
+            return eval_density_ragged(rebuilt, q, qb)
+
+        return checkpoint(
+            render,
+            mix.means,
+            mix.log_sigma,
+            mix.weights,
+            mix.chi_gate,
+            mix.keep_mask,
+            query,
+            qbatch,
+            use_reentrant=False,
+        )
+
+    def render_anisotropic(
+        means, log_sigma, weights, chi_gate, keep_mask, prec_chol, q, qb
+    ):
+        rebuilt = GaussianMixture(
+            means=means,
+            log_sigma=log_sigma,
+            weights=weights,
+            chi_gate=chi_gate,
+            keep_mask=keep_mask,
+            prec_chol=prec_chol,
+        )
+        return eval_density_ragged(rebuilt, q, qb)
+
+    return checkpoint(
+        render_anisotropic,
+        mix.means,
+        mix.log_sigma,
+        mix.weights,
+        mix.chi_gate,
+        mix.keep_mask,
+        mix.prec_chol,
+        query,
+        qbatch,
+        use_reentrant=False,
+    )
 
 
 def phase0_step_ragged(model: E7Model, rb, cfg: E7Config, phase: int = 2,
@@ -476,8 +546,12 @@ def phase0_step_pyramid(model: E7Model, rb, cfg: E7Config, phase: int = 2,
         t = kde_target_ragged(pc, rb.counts, q, qc, sig)
         # transport: band j is scored on the CUMULATIVE C_j (base scored alone
         # automatically — C_{j_min} IS the base render); views: the band's own mix
-        p = eval_density_ragged(smooth_mixture(cums[j] if cums is not None else mx,
-                                               sig), q, qb)
+        p = eval_density_ragged_train(
+            smooth_mixture(cums[j] if cums is not None else mx, sig),
+            q,
+            qb,
+            getattr(cfg, "density_checkpoint", False),
+        )
         # generalized KL against the ADDITIVE-background intensity λ = p + ε
         # (audit critical: clamp_min(eps) on p blocks the log-term gradient
         # below ε, leaving the raw +p term's +1 — a wrong-SIGN push that repels
@@ -521,7 +595,12 @@ def phase0_step_pyramid(model: E7Model, rb, cfg: E7Config, phase: int = 2,
         # (children can't buy mass; the prefix is detached so the log term can't
         # reach base mass either). The audit-#2 sum-vs-views conflict is moot.
         if cfg.pyr_nll > 0:
-            rho = eval_density_ragged(cums[-1], pc, rb.batch) + cfg.nll_eps
+            rho = eval_density_ragged_train(
+                cums[-1],
+                pc,
+                rb.batch,
+                getattr(cfg, "density_checkpoint", False),
+            ) + cfg.nll_eps
             logp = seg_sum(torch.log(rho), rb.batch, B)
             nll = -logp / n_live.clamp_min(1.0)                # per-source placement budget
             if getattr(cfg, "mass_param", "amplitude") == "fraction":
@@ -587,7 +666,9 @@ def phase0_step_pyramid(model: E7Model, rb, cfg: E7Config, phase: int = 2,
             # analytic mass N (scale detached) removes the mass degree of freedom
             # from the NLL entirely; 2b becomes the ONLY mass force and does pin.
             scl = [(n_live / m.clamp_min(1e-6)).detach() for m in masses]
-            rho = sum(s[rb.batch] * eval_density_ragged(mx, pc, rb.batch)
+            rho = sum(s[rb.batch] * eval_density_ragged_train(
+                          mx, pc, rb.batch,
+                          getattr(cfg, "density_checkpoint", False))
                       for s, mx in zip(scl, mixes)) / live[rb.batch] + cfg.nll_eps
             logp = seg_sum(torch.log(rho), rb.batch, B)
             nll = -logp / n_live.clamp_min(1.0)                # per-source placement budget
@@ -619,8 +700,14 @@ def phase0_step_pyramid(model: E7Model, rb, cfg: E7Config, phase: int = 2,
             # cons + flat base-alone KL = innovation compensating the base)
             mj = cums[j] if cums is not None else mixes[j]
             mj1 = cums[j + 1] if cums is not None else mixes[j + 1]
-            a1 = eval_density_ragged(smooth_mixture(mj, sc), q, qb)
-            a2 = eval_density_ragged(smooth_mixture(mj1, sc), q, qb)
+            a1 = eval_density_ragged_train(
+                smooth_mixture(mj, sc), q, qb,
+                getattr(cfg, "density_checkpoint", False)
+            )
+            a2 = eval_density_ragged_train(
+                smooth_mixture(mj1, sc), q, qb,
+                getattr(cfg, "density_checkpoint", False)
+            )
             actj = (slotsets[j].keep_mask.any(1) & slotsets[j + 1].keep_mask.any(1)).to(pc.dtype)
             num = pc.new_zeros(B).index_add_(0, qb, (a1 - a2) ** 2)
             # ADDITIVE den floor at 1% of the OCCUPANCY-corrected render scale:
@@ -1175,6 +1262,7 @@ def main(argv: Optional[list] = None):
     ap.add_argument("--pyr-mass", type=float, default=0.3)     # analytic per-band mass calibration
     ap.add_argument("--pyr-sigma-jitter", type=float, default=1.5)
     ap.add_argument("--nll-eps", type=float, default=1e-4)
+    ap.add_argument("--density-checkpoint", action="store_true")  # recompute query×kernel renders
     ap.add_argument("--width-sigmoid", action="store_true")    # audit fix: no clamp freeze (new runs)
     ap.add_argument("--mace-bounded", action="store_true")     # it9 hardening (new runs)
     ap.add_argument("--encoder-cuet-layers", type=int, default=99)  # hybrid depth: K equivariant, rest agg
@@ -1237,6 +1325,8 @@ def main(argv: Optional[list] = None):
     a = ap.parse_args(argv)
     if a.agg < 1:
         ap.error(f"--agg must be >= 1 (got {a.agg})")
+    if a.density_checkpoint and a.objective != "pyramid":
+        ap.error("--density-checkpoint requires --objective pyramid")
 
     torch.manual_seed(a.seed)
     bands = tuple(a.bands) if a.bands else (a.kc, a.kf)
@@ -1275,7 +1365,8 @@ def main(argv: Optional[list] = None):
                    child_width_mode=a.child_width_mode,
                    base_mass_renorm=a.base_mass_renorm,
                    pyr_sigma_jitter=a.pyr_sigma_jitter,
-                   nll_eps=a.nll_eps, width_sigmoid=a.width_sigmoid,
+                   nll_eps=a.nll_eps, density_checkpoint=a.density_checkpoint,
+                   width_sigmoid=a.width_sigmoid,
                    mace_bounded=a.mace_bounded,
                    encoder_cuet_layers=a.encoder_cuet_layers,
                    struct_weight=a.struct_weight, struct_steps=a.struct_steps,

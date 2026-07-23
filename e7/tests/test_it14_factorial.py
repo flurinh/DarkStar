@@ -4,15 +4,30 @@ I14-A1  hard mode exactly reproduces the legacy capacity comparison + rescue.
 I14-A2  soft mode gives proportional gradient exposure below the threshold.
 I14-A3  content-dead rows stay dead and eta=0 disables capacity gating.
 I14-A4  the configuration default is legacy-hard and invalid modes fail closed.
+I14-A6  production profiler applies the frozen ABC levels exactly.
+I14-A7  production profiler requires a successful largest-N structure draw.
+I14-A8  production profiler's control config is tracked and hash-pinned.
+I14-A9  production profiler refuses an implicit CPU gate.
+I14-A10 density checkpointing fails closed outside the pyramid objective.
 """
+import hashlib
+
 import pytest
 import torch
 
 from ..capacity_gate import capacity_score_weights
 from ..config import E7Config
 from ..model import E7Model
+from ..profile_it14 import (
+    CONTROL_CONFIG_PATH,
+    CONTROL_CONFIG_SHA256,
+    _structure_coverage,
+    configure_arm,
+    load_config,
+    main as profile_main,
+)
 from ..ragged import RaggedBatch
-from ..train_e7 import phase0_step_pyramid
+from ..train_e7 import main as train_main, phase0_step_pyramid
 
 
 def _case():
@@ -100,3 +115,57 @@ def test_I14_A5_soft_mode_reaches_trainer_weighting():
     assert soft_logs["act_frac_2"] == 1.0 and "kl_2" in soft_logs
     assert hard_logs["cap_weight_2"] == 0.0
     assert hard_logs["act_frac_2"] == 0.0 and "kl_2" not in hard_logs
+
+
+def test_I14_A6_profile_arm_mapping():
+    control = E7Config()
+    assert configure_arm(control, "000") == {
+        "arm": "000",
+        "cap_gate_mode": "hard",
+        "kernels_per_slot": 1,
+        "band_kmax": [6, 24, 96],
+        "slot_adaptive_exp": [0.667, 0.667, 1.0],
+    }
+    worst = E7Config()
+    configure_arm(worst, "111")
+    assert worst.cap_gate_mode == "soft"
+    assert worst.kernels_per_slot == 2
+    assert worst.band_kmax == (6, 24, 192)
+    with pytest.raises(ValueError, match="three-bit"):
+        configure_arm(E7Config(), "12")
+
+
+def test_I14_A7_profile_requires_largest_structure_draw():
+    trials = [
+        {"status": "pass", "struct_n": 8},
+        {"status": "pass", "struct_n": 128},
+        {"status": "oom", "struct_n": 512},
+    ]
+    assert _structure_coverage(trials, [8, 64, 128, 512]) == {
+        "required_n": 512,
+        "seen": [8, 128],
+        "passed": False,
+    }
+    trials.append({"status": "pass", "struct_n": 512})
+    assert _structure_coverage(trials, [8, 64, 128, 512])["passed"]
+
+
+def test_I14_A8_profile_control_config_is_hash_pinned():
+    payload = CONTROL_CONFIG_PATH.read_bytes()
+    assert hashlib.sha256(payload).hexdigest() == CONTROL_CONFIG_SHA256
+    cfg = load_config(str(CONTROL_CONFIG_PATH))
+    assert cfg.band_kmax == (6, 24, 96)
+    assert cfg.n_range == (8, 512)
+    assert cfg.kernels_per_slot == 1
+    assert cfg.mass_param == "fraction"
+    assert cfg.struct_bound == "pred"
+
+
+def test_I14_A9_profile_refuses_implicit_cpu_gate():
+    with pytest.raises(SystemExit):
+        profile_main(["--device", "cpu", "--steps", "1", "--warmup", "0"])
+
+
+def test_I14_A10_density_checkpoint_rejects_unsupported_objective():
+    with pytest.raises(SystemExit):
+        train_main(["--objective", "multi_sigma", "--density-checkpoint"])

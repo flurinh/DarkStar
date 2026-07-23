@@ -1294,3 +1294,28 @@ mechanics/readiness milestone, not evidence for any factor or model promotion.
 Next gate: profile `000` and worst-case `111` at production shapes, then launch
 the eight-arm screening or three-seed inferential matrix without changing the
 registered levels.
+
+### it14 PRODUCTION-SHAPE GATE (2026-07-23; no science arm launched)
+
+`profile_it14.py` now runs the real phase-2 forward/backward/clip/update path at
+the registered mixed-N envelope (`per_n=48`, 192 graphs and 34,176 points per
+micro) and fails closed on OOM, non-finite loss/gradients, or failure to complete
+an N=512 structure draw. It refuses an implicit CPU fallback and loads the
+tracked it13 control input from `specs/it14_control_config.json`, protected by
+SHA-256. The first profile, while another project held 3.81 GB of the 31.32 GiB
+GPU, isolated a real interaction cliff: `000` passed eight measured steps
+including N=512 structure draws (21.07 GB peak), `001` and `010` each completed
+a matched one-step render diagnostic (22.77 / 21.53 GB), but `011`/`111` OOMed
+before the structure trunk at 25.58 GB. Thus neither K=2 nor S2=192 alone was
+the blocker; their enlarged finest cumulative render was.
+
+Resolution: `--density-checkpoint` activation-checkpoints only the deterministic
+ragged query-by-kernel renders, and the factorial launcher applies it identically
+to every arm. CPU tests establish exact output and gradient equality against the
+direct path. The repeated matched production profile then passed both arms under
+the same external GPU load: `000` median 1.093 s / 18.82 GB peak and `111`
+median 1.490 s / 22.41 GB peak across eight measured steps, with finite
+loss/gradient norms and all N regimes (including N=512) exercised across
+warmup+measurement. Timing is contention-affected; memory and correctness are
+the gate evidence. No tail endpoint or promotion claim was read. Next: launch
+the registered one-seed eight-arm screening only when the shared GPU is free.

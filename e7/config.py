@@ -232,6 +232,8 @@ class E7Config:
     sigma_ceil: float = 1.5
     chi_gate_dim: int = 3                    # RESERVED — decoder's χ-gate is disabled (zeros; see B5/T1)
     n_query: int = 512                       # #density evaluation points per graph
+    density_checkpoint: bool = False         # activation-checkpoint ragged density renders (exact
+                                             # recompute-for-memory trade; it14 K2×S2 envelope)
     query_jitter: float = 0.15               # gaussian jitter on particle-seeded query points (canonical units)
     query_bbox_frac: float = 0.5             # fraction of queries drawn as uniform bbox fill vs jittered particles
     target_sigma: float = 0.5                # heavy coarse smoothing width for the single-band KDE target

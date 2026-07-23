@@ -90,6 +90,18 @@ fi
 echo "it14 $label factorial: arms=${arms[*]} seeds=${seeds[*]} per_n=$per_n execute=$execute"
 echo "frozen calibrator=$IT14_CALIBRATOR sha256=$IT14_CALIBRATOR_SHA256"
 
+if [[ "$execute" -eq 1 ]]; then
+  for arm in "${arms[@]}"; do
+    for seed in "${seeds[@]}"; do
+      run_name="it14_${label}_${arm}_s${seed}"
+      if [[ -e "e7/runs/$run_name" || -L "e7/runs/$run_name" ]]; then
+        echo "refusing to overwrite existing it14 run: e7/runs/$run_name" >&2
+        exit 1
+      fi
+    done
+  done
+fi
+
 for arm in "${arms[@]}"; do
   a=${arm:0:1}
   b=${arm:1:1}
@@ -115,6 +127,7 @@ for arm in "${arms[@]}"; do
       printf '  %q' conda run -n darkstar python -m e7.train_e7
       printf ' %s' $IT13_ARGS
       printf ' %q' --ragged-per-n "$per_n" --mass-param fraction --struct-bound pred
+      printf ' %q' --density-checkpoint
       printf ' %q' --warmup 1000 --p0 1000 --p1 3000 --p2 16000
       printf ' %q' --eval-every 500 --fig-every 2000
       printf ' %q' "${factor_args[@]}" --seed "$seed" --name "$run_name"
@@ -124,6 +137,7 @@ for arm in "${arms[@]}"; do
 
     if ! conda run -n darkstar python -m e7.train_e7 $IT13_ARGS \
       --ragged-per-n "$per_n" --mass-param fraction --struct-bound pred \
+      --density-checkpoint \
       --warmup 1000 --p0 1000 --p1 3000 --p2 16000 \
       --eval-every 500 --fig-every 2000 \
       "${factor_args[@]}" --seed "$seed" --name "$run_name" \
