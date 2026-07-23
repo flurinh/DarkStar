@@ -37,6 +37,7 @@ e7/tests/test_tail_alloc.py.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 from dataclasses import replace
@@ -53,6 +54,15 @@ DEFAULT_VIEWS = {8: 32, 64: 16, 128: 12, 512: 6}    # prototype panel (decode ch
 
 
 # ───────────────────────────── PURE MATH (CPU-safe, unit-tested) ─────────────────────────────
+
+def file_sha256(path: str) -> str:
+    """Streaming file fingerprint persisted with factorial evaluation metadata."""
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
 
 def view_seed(n: int, band: int, gid: int, vidx: int, rep: int = 0) -> int:
     """Deterministic 63-bit seed from immutable ids only (FNV-1a style mix) —
@@ -246,13 +256,37 @@ def decode_views(model, cfg, P):
     return pc, rb, cums, first_active
 
 
+def apply_count_calibrator(cums, counts: torch.Tensor, calibrator: dict | None):
+    """Scale every cumulative level by the frozen deployed-count correction.
+
+    Transport preserves the base mass across live cumulative levels, so one
+    factor fitted from the final deployed mass is the identical calibration
+    required for every it14 arm. Global per-view scaling leaves normalized
+    tail/allocation draws unchanged while making ``mass_j/N`` report calibrated
+    deployment mass.
+    """
+    if calibrator is None:
+        return cums, torch.ones_like(counts, dtype=cums[-1].weights.dtype)
+    from .calibrate_count import calibration_factor
+    mass = mixture_mass(cums[-1])
+    factor = calibration_factor(
+        calibrator, mass, counts.to(device=mass.device, dtype=mass.dtype)
+    )
+    scaled = [
+        replace(c, weights=c.weights * factor.reshape(-1, 1, 1))
+        for c in cums
+    ]
+    return scaled, factor
+
+
 def row_label(n: int, j: int) -> str:
     """N=512 j>=1 carries the base render at sigma_j — an F8 severity row, not a
     fine-field score (codex round-5 naming rule)."""
     return f"base-carried@s{j}" if n == 512 and j >= 1 else f"b{j}"
 
 
-def evaluate(model, cfg, panel, m: int = 20000, rep: int = 0, boot: int = 1000):
+def evaluate(model, cfg, panel, m: int = 20000, rep: int = 0, boot: int = 1000,
+             calibrator: dict | None = None):
     """Returns records: list of per-view dicts keyed (n, band, fa, gid, vidx, metrics)."""
     dev = next(model.parameters()).device
     records = []
@@ -263,6 +297,7 @@ def evaluate(model, cfg, panel, m: int = 20000, rep: int = 0, boot: int = 1000):
             part = rows[c0:c0 + chunk]
             P = torch.stack([pos for (_, _, pos) in part]).to(dev)
             pc, rb, cums, fa = decode_views(model, cfg, P)
+            cums, _ = apply_count_calibrator(cums, rb.counts, calibrator)
             for j, cj in enumerate(cums):
                 mass_j = mixture_mass(cj)
                 live = mass_j > 1e-6
@@ -377,6 +412,8 @@ def main(argv=None):
     ap.add_argument("--m", type=int, default=20000)
     ap.add_argument("--rep", type=int, default=0, help="replicate id (seed stream)")
     ap.add_argument("--boot", type=int, default=1000)
+    ap.add_argument("--calibrator", default=None,
+                    help="frozen count-calibrator JSON applied identically to all levels")
     ap.add_argument("--json", default=None, help="write per-view records + aggregates")
     ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     a = ap.parse_args(argv)
@@ -387,18 +424,45 @@ def main(argv=None):
                  (kv.split(":") for kv in a.views.split(","))}
     dev = torch.device(a.device)
     model, cfg, ck = load_model(a.ckpt, dev)
+    calibrator = None
+    if a.calibrator:
+        from .calibrate_count import load_calibrator
+        calibrator = load_calibrator(a.calibrator)
     bank = a.bank or cfg.bank_path
     panel = load_panel(bank, views)
     sig_js = [s.target_sigma or cfg.target_sigma for s in model.band_specs]
-    print(f"ckpt={a.ckpt} step={ck.get('step')} bank={bank} rep={a.rep} unit-mass GT contract")
+    print(f"ckpt={a.ckpt} step={ck.get('step')} bank={bank} rep={a.rep} "
+          f"calibrator={a.calibrator or 'off'} unit-mass GT contract")
 
-    records = evaluate(model, cfg, panel, m=a.m, rep=a.rep, boot=a.boot)
+    records = evaluate(model, cfg, panel, m=a.m, rep=a.rep, boot=a.boot,
+                       calibrator=calibrator)
     main_rows, strata, macro = summarize(records, boot=a.boot)
     print_report(main_rows, strata, macro, sig_js,
                  cfg.frame_scale if getattr(cfg, "physical_frame", False) else 1.0, a.m)
     if a.json:
-        out = dict(ckpt=a.ckpt, step=ck.get("step"), bank=bank, m=a.m, rep=a.rep,
+        from .train_e7 import _resolve
+        frame_scale = (
+            cfg.frame_scale if getattr(cfg, "physical_frame", False) else 1.0
+        )
+        protocol = {
+            "bank": bank,
+            "bank_sha256": file_sha256(_resolve(bank)),
+            "calibrator": a.calibrator,
+            "calibrator_sha256": (
+                file_sha256(_resolve(a.calibrator)) if a.calibrator else None
+            ),
+            "views": {str(n): int(count) for n, count in sorted(views.items())},
+            "m": a.m,
+            "rep": a.rep,
+            "thresholds": list(THRESHOLDS),
+            "sig_js": sig_js,
+            "frame_scale": frame_scale,
+            "step": ck.get("step"),
+        }
+        out = dict(ckpt=a.ckpt, step=ck.get("step"), bank=bank,
+                   calibrator=a.calibrator, m=a.m, rep=a.rep,
                    thresholds=list(THRESHOLDS), sig_js=sig_js,
+                   protocol=protocol,
                    records=records,
                    main={f"{n}/b{j}": r for (n, j), r in main_rows.items()},
                    strata={f"{n}/b{j}/fa{f}": r for (n, j, f), r in strata.items()},

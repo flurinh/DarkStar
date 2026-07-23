@@ -156,6 +156,13 @@ competition warms), P1+ = all bands. `--level-mask-prob 0` (it3) scores all band
 step — the 0.3 default randomly dropped fine-band gradients and made the raw loss line
 tri-modal and unreadable.
 
+The physical pyramid also has a capacity-supervision gate
+`S_j·K >= η·min(N,(2R/σ_j)^1.5)`. `cap_gate_mode="hard"` is the legacy binary
+eligibility rule. The pre-registered it14 A arm uses `"soft"`: under-covered,
+content-live bands receive the clipped coverage fraction as their loss weight,
+while the coarsest live band remains fully rescued. This changes scoring only;
+it never changes slot existence, cumulative composition, or deployment decode.
+
 ## 6. From field to galaxies (density_to_graph.py — readout, not decoder)
 
 Deterministic, sampling-free: fixed lattice over the bbox → ρ from the analytic mixture

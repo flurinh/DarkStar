@@ -217,6 +217,9 @@ class E7Config:
                                              # unscoreable at large N (kernels ≪ structures), so large N
                                              # trains coarse, small N trains fine (user rule). Loss-side
                                              # only — the band's latents still exist and render.
+    cap_gate_mode: str = "hard"              # "hard" legacy binary eligibility | "soft" it14:
+                                             # score partial coverage with min((S_b·K)/(η·need), 1);
+                                             # first-active rescue remains full weight in both modes
     center_distill: float = 0.5              # aux ‖ĉ − sg(c_enc)‖² weight (loss-side bootstrap, like KDE targets)
     center_distill_rel: float = 0.0          # RELATIONAL distill: (‖ĉᵢ−ĉⱼ‖ − sg‖cᵢ−cⱼ‖)² over live pairs —
                                              # pose-invariant (user proposal); NB it leaves rotation/translation/
@@ -337,6 +340,7 @@ class E7Config:
         assert self.gate_content in ("off", "weights"), self.gate_content
         assert self.gate_kappa > 1.0, "gate_kappa must exceed 1 (w = (X−1)/(κ−1))"
         assert 0.0 < self.gate_wfloor <= 1.0
+        assert self.cap_gate_mode in ("hard", "soft"), self.cap_gate_mode
         if isinstance(self.slot_adaptive_exp, tuple):
             assert len(self.slot_adaptive_exp) == nb, \
                 f"slot_adaptive_exp tuple needs one entry per band ({nb})"

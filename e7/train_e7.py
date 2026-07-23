@@ -23,6 +23,7 @@ from .config import E7Config
 from .model import E7Model
 from .anchor import compute_anchor
 from .canonical_frame import canonical_frame, to_canonical
+from .capacity_gate import capacity_score_weights
 from .losses import (smoothed_target_density, density_l2_loss, density_l2_rel,
                      vicreg_var, vicreg_cov, content_weights, octave_excess_ragged,
                      rankme, slot_purity, slot_overlap, active_k)
@@ -451,14 +452,25 @@ def phase0_step_pyramid(model: E7Model, rb, cfg: E7Config, phase: int = 2,
         u = float(torch.rand(()))
         sig = spec.target_sigma * kap ** (2.0 * u - 1.0)       # logU[σ_b/κ, σ_b·κ]
         keepj = slotsets[j].keep_mask
-        act = keepj.any(dim=1)
-        if cfg.cap_gate_eta > 0:                               # per-band capacity honesty
-            sig_mpc = sig * cfg.frame_scale
-            need = torch.minimum(n_live, (2.0 * anchor.scale / sig_mpc) ** 1.5)
-            cap_ok = (keepj.sum(dim=1) * cfg.kernels_per_slot
-                      >= cfg.cap_gate_eta * need)
-            act = act & (cap_ok | (first_active == j))
+        # it14 factor A: legacy hard eligibility or proportional supervision
+        # below the same capacity threshold. The first-active rescue stays at
+        # full weight so every content-live sample keeps a density gradient.
+        cap_w, cap_coverage = capacity_score_weights(
+            keepj, n_live, anchor.scale, sig * cfg.frame_scale,
+            cfg.kernels_per_slot, cfg.cap_gate_eta, first_active, j,
+            getattr(cfg, "cap_gate_mode", "hard"),
+        )
+        act = cap_w > 0
         logs[f"act_frac_{j}"] = float(act.float().mean())
+        live = keepj.any(dim=1)
+        live_f = live.to(pc.dtype)
+        logs[f"cap_weight_{j}"] = float(
+            (cap_w * live_f).sum() / live_f.sum().clamp_min(1.0)
+        )
+        logs[f"cap_full_frac_{j}"] = float(
+            (((cap_coverage >= 1.0) & live).to(pc.dtype).sum())
+            / live_f.sum().clamp_min(1.0)
+        )
         if not bool(act.any()):
             continue
         t = kde_target_ragged(pc, rb.counts, q, qc, sig)
@@ -481,7 +493,7 @@ def phase0_step_pyramid(model: E7Model, rb, cfg: E7Config, phase: int = 2,
         klq = torch.xlogy(t, (t.clamp_min(1e-30) / lam).clamp_min(1e-30)) - t + lam
         kl_g = (pc.new_zeros(B).index_add_(0, qb, klq)
                 / seg_sum(t, qb, B).clamp_min(1e-8))
-        am = act.to(pc.dtype)
+        am = cap_w.to(pc.dtype)
         if gate_w is not None:
             # it12: weighted mean over act samples — w_j multiplies the
             # per-sample weight AND the normalizer (a batch of energy-dead
@@ -494,7 +506,7 @@ def phase0_step_pyramid(model: E7Model, rb, cfg: E7Config, phase: int = 2,
         logs[f"kl_{j}"] = float(klb.detach())
         logs[f"sig{j}"] = sig
         if gate_E is not None:                                 # zero-innovation floor bar
-            af = act.to(pc.dtype)
+            af = cap_w.to(pc.dtype)
             ef = float((gate_E[:, j] * af).sum() / af.sum().clamp_min(1.0))
             logs[f"kl_{j}_minus_floor"] = float(klb.detach()) - ef
     if "kl_0" in logs:                                         # 0.0 for a gated band
@@ -1143,6 +1155,7 @@ def main(argv: Optional[list] = None):
     ap.add_argument("--frame-scale", type=float, default=10.0)  # global numerics divisor (Mpc)
     ap.add_argument("--band-gate-gamma", type=float, default=3.0)
     ap.add_argument("--cap-gate-eta", type=float, default=0.5)  # fine-σ scoring gate (0 disables)
+    ap.add_argument("--cap-gate-mode", default="hard", choices=["hard", "soft"])
     ap.add_argument("--target-norm", default="mean", choices=["mean", "mass"])
     ap.add_argument("--global-head", type=float, default=0.0)  # per-band logN+extents aux weight
     ap.add_argument("--multi-sigma", type=int, default=0)      # M variational-σ draws (0 = band-tied)
@@ -1249,7 +1262,8 @@ def main(argv: Optional[list] = None):
                    center_distill=a.center_distill, center_distill_rel=a.center_distill_rel,
                    geo_dim=a.geo_dim, physical_frame=a.physical_frame,
                    frame_scale=a.frame_scale, band_gate_gamma=a.band_gate_gamma,
-                   cap_gate_eta=a.cap_gate_eta, target_norm=a.target_norm,
+                   cap_gate_eta=a.cap_gate_eta, cap_gate_mode=a.cap_gate_mode,
+                   target_norm=a.target_norm,
                    global_head=a.global_head, multi_sigma=a.multi_sigma,
                    sigma_responsibility=a.sigma_responsibility,
                    objective=a.objective, pyr_kl=a.pyr_kl, pyr_nll=a.pyr_nll,
@@ -1405,7 +1419,7 @@ def main(argv: Optional[list] = None):
                                   **{k: v for k, v in logs.items()
                                      if isinstance(v, (int, float)) and k.startswith(
                                          ("l2_", "kl_", "nll", "mass_", "cons_", "act_frac_", "center_",
-                                          "ghead_", "sig", "floor", "struct_", "gate_", "efloor_"))}})
+                                          "cap_", "ghead_", "sig", "floor", "struct_", "gate_", "efloor_"))}})
             if step > 0 and step % cfg.eval_every == 0 and not phase_boundary:
                 # dense eval path — deep encoders spike memory on N=512 gate draws
                 # (allocator livelock hung it8_mace_full50k at 9000): flush the
